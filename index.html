@@ -32,6 +32,11 @@
 .field label{display:block;font-size:12px;color:var(--text-muted);margin-bottom:4px;font-weight:600}
 .field.wide{grid-column:1/-1}
 .nowrap{white-space:nowrap}
+#ac-pop{position:absolute;z-index:99999;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:0 8px 24px rgba(16,24,40,.18);overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y}
+#ac-pop div{padding:11px 14px;font-size:15px;line-height:1.3;border-bottom:1px solid var(--border);cursor:pointer}
+#ac-pop div:last-child{border-bottom:none}#ac-pop div.on,#ac-pop div:active{background:var(--bg)}
+@media(max-width:820px){input,select,textarea{font-size:16px}}
+
 input,select,textarea{box-sizing:border-box;min-width:0}.field{min-width:0}th[data-sort]{cursor:pointer;user-select:none;white-space:nowrap}th[data-sort]:hover{color:var(--text)}
 input,select,textarea{width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--text);font-size:13.5px;font-family:inherit}
 input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:var(--accent)}
@@ -1907,6 +1912,59 @@ VIEWS.terbit = () => {
   links();
 };
 
+
+/*INVENTORIA: daftar pilihan sentuh (pengganti datalist; iPhone tidak bisa menggulir datalist)*/
+(function () {
+  let pop = null, cur = null, hi = -1, touchAt = 0;
+  const ensure = () => {
+    if (pop) return pop;
+    pop = document.createElement('div'); pop.id = 'ac-pop'; pop.style.display = 'none'; document.body.appendChild(pop);
+    ['pointerdown', 'touchstart', 'wheel', 'scroll'].forEach((ev) => pop.addEventListener(ev, () => { touchAt = Date.now(); }, { passive: true }));
+    pop.addEventListener('mousedown', (e) => { touchAt = Date.now(); e.preventDefault(); });
+    pop.addEventListener('click', (e) => { const d = e.target.closest('[data-v]'); if (d) pick(d.dataset.v); });
+    return pop;
+  };
+  const items = (inp) => { const dl = document.getElementById(inp.dataset.dl); return dl ? [...dl.options].map((o) => o.value).filter(Boolean) : []; };
+  const hide = () => { if (pop) pop.style.display = 'none'; cur = null; hi = -1; };
+  const place = () => {
+    if (!cur || !pop || pop.style.display === 'none') return;
+    const r = cur.getBoundingClientRect(), vv = window.visualViewport, vTop = vv ? vv.offsetTop : 0, vBot = vv ? vv.offsetTop + vv.height : window.innerHeight;
+    const below = vBot - r.bottom - 8, above = r.top - vTop - 8, up = below < 150 && above > below, room = Math.max(90, Math.min(300, up ? above : below));
+    pop.style.maxHeight = room + 'px'; pop.style.left = (r.left + window.pageXOffset) + 'px'; pop.style.width = Math.max(r.width, 180) + 'px';
+    pop.style.top = up ? (r.top + window.pageYOffset - Math.min(room, pop.scrollHeight + 2) - 2) + 'px' : (r.bottom + window.pageYOffset + 2) + 'px';
+  };
+  const render = () => {
+    if (!cur) return;
+    const q = cur.value.trim().toLowerCase(), all = items(cur);
+    const list = (q ? all.filter((v) => v.toLowerCase().startsWith(q)).concat(all.filter((v) => !v.toLowerCase().startsWith(q) && v.toLowerCase().includes(q))) : all).slice(0, 150);
+    if (!list.length) { hide(); return; }
+    const esc2 = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    pop.innerHTML = list.map((v, i) => `<div data-v="${esc2(v)}" class="${i === hi ? 'on' : ''}">${esc2(v)}</div>`).join('');
+    pop.style.display = 'block'; place();
+  };
+  const show = (inp) => { ensure(); cur = inp; hi = -1; render(); setTimeout(place, 250); };
+  const pick = (v) => {
+    const inp = cur; if (!inp) return; inp.value = v; hide();
+    inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  document.addEventListener('focusin', (e) => {
+    const t = e.target; if (!t || t.tagName !== 'INPUT') return;
+    if (t.hasAttribute('list')) { t.dataset.dl = t.getAttribute('list'); t.removeAttribute('list'); }
+    if (t.dataset.dl) show(t);
+  });
+  document.addEventListener('input', (e) => { if (cur && e.target === cur) { hi = -1; if (pop.style.display === 'none') show(cur); else render(); } });
+  document.addEventListener('focusout', (e) => { if (!cur || e.target !== cur) return; setTimeout(() => { if (Date.now() - touchAt < 700) return; if (document.activeElement !== cur) hide(); }, 200); });
+  document.addEventListener('pointerdown', (e) => { if (cur && !(pop && pop.contains(e.target)) && e.target !== cur) hide(); }, true);
+  document.addEventListener('keydown', (e) => {
+    if (!cur || !pop || pop.style.display === 'none') return;
+    const n = pop.children.length;
+    if (e.key === 'Escape') hide();
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); hi = (hi + (e.key === 'ArrowDown' ? 1 : -1) + n) % n; [...pop.children].forEach((c, i) => c.classList.toggle('on', i === hi)); if (pop.children[hi]) pop.children[hi].scrollIntoView({ block: 'nearest' }); }
+    else if (e.key === 'Enter' && hi >= 0 && pop.children[hi]) { e.preventDefault(); pick(pop.children[hi].dataset.v); }
+  }, true);
+  window.addEventListener('scroll', place, true); window.addEventListener('resize', place);
+  if (window.visualViewport) { window.visualViewport.addEventListener('resize', place); window.visualViewport.addEventListener('scroll', place); }
+})();
 
 /* ================= START ================= */
 (async function () {
