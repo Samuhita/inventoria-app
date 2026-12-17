@@ -1915,7 +1915,7 @@ VIEWS.terbit = () => {
 
 /*INVENTORIA: daftar pilihan sentuh (pengganti datalist; iPhone tidak bisa menggulir datalist)*/
 (function () {
-  let pop = null, cur = null, hi = -1, touchAt = 0;
+  let pop = null, cur = null, hi = -1, touchAt = 0, picking = false;
   const ensure = () => {
     if (pop) return pop;
     pop = document.createElement('div'); pop.id = 'ac-pop'; pop.style.display = 'none'; document.body.appendChild(pop);
@@ -1925,42 +1925,52 @@ VIEWS.terbit = () => {
     return pop;
   };
   const items = (inp) => { const dl = document.getElementById(inp.dataset.dl); return dl ? [...dl.options].map((o) => o.value).filter(Boolean) : []; };
-  const hide = () => { if (pop) pop.style.display = 'none'; cur = null; hi = -1; };
+  const close = () => { if (pop) pop.style.display = 'none'; hi = -1; };
+  const reset = () => { close(); cur = null; };
+  const prep = (t) => { if (t.hasAttribute('list')) { t.dataset.dl = t.getAttribute('list'); t.removeAttribute('list'); } return !!t.dataset.dl; };
   const place = () => {
     if (!cur || !pop || pop.style.display === 'none') return;
+    if (!cur.isConnected) { reset(); return; }
     const r = cur.getBoundingClientRect(), vv = window.visualViewport, vTop = vv ? vv.offsetTop : 0, vBot = vv ? vv.offsetTop + vv.height : window.innerHeight;
     const below = vBot - r.bottom - 8, above = r.top - vTop - 8, up = below < 150 && above > below, room = Math.max(90, Math.min(300, up ? above : below));
     pop.style.maxHeight = room + 'px'; pop.style.left = (r.left + window.pageXOffset) + 'px'; pop.style.width = Math.max(r.width, 180) + 'px';
     pop.style.top = up ? (r.top + window.pageYOffset - Math.min(room, pop.scrollHeight + 2) - 2) + 'px' : (r.bottom + window.pageYOffset + 2) + 'px';
   };
+  const esc2 = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   const render = () => {
     if (!cur) return;
+    if (!cur.isConnected) { reset(); return; }
     const q = cur.value.trim().toLowerCase(), all = items(cur);
     const list = (q ? all.filter((v) => v.toLowerCase().startsWith(q)).concat(all.filter((v) => !v.toLowerCase().startsWith(q) && v.toLowerCase().includes(q))) : all).slice(0, 150);
-    if (!list.length) { hide(); return; }
-    const esc2 = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    ensure();
+    if (!list.length) {
+      if (cur.dataset.dl === 'dl-prod') { pop.innerHTML = '<div style="color:var(--text-muted);cursor:default">Tidak ada produk yang cocok. Stock mungkin habis atau semua roll sudah masuk dokumen ini.</div>'; pop.style.display = 'block'; place(); }
+      else close();
+      return;
+    }
     pop.innerHTML = list.map((v, i) => `<div data-v="${esc2(v)}" class="${i === hi ? 'on' : ''}">${esc2(v)}</div>`).join('');
     pop.style.display = 'block'; place();
   };
   const show = (inp) => { ensure(); cur = inp; hi = -1; render(); setTimeout(place, 250); };
   const pick = (v) => {
-    const inp = cur; if (!inp) return; inp.value = v; hide();
-    inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true }));
+    const inp = cur; if (!inp) return; inp.value = v; reset(); picking = true;
+    try { inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); } finally { picking = false; }
   };
-  document.addEventListener('focusin', (e) => {
-    const t = e.target; if (!t || t.tagName !== 'INPUT') return;
-    if (t.hasAttribute('list')) { t.dataset.dl = t.getAttribute('list'); t.removeAttribute('list'); }
-    if (t.dataset.dl) show(t);
+  document.addEventListener('focusin', (e) => { const t = e.target; if (t && t.tagName === 'INPUT' && prep(t)) show(t); });
+  document.addEventListener('input', (e) => {
+    const t = e.target; if (picking || !t || t.tagName !== 'INPUT' || !prep(t)) return;
+    if (cur !== t) { ensure(); cur = t; }
+    hi = -1; render();
   });
-  document.addEventListener('input', (e) => { if (cur && e.target === cur) { hi = -1; if (pop.style.display === 'none') show(cur); else render(); } });
-  document.addEventListener('focusout', (e) => { if (!cur || e.target !== cur) return; setTimeout(() => { if (Date.now() - touchAt < 700) return; if (document.activeElement !== cur) hide(); }, 200); });
-  document.addEventListener('pointerdown', (e) => { if (cur && !(pop && pop.contains(e.target)) && e.target !== cur) hide(); }, true);
+  document.addEventListener('click', (e) => { const t = e.target; if (t && t.tagName === 'INPUT' && prep(t) && (cur !== t || !pop || pop.style.display === 'none')) show(t); });
+  document.addEventListener('focusout', (e) => { if (!cur || e.target !== cur) return; setTimeout(() => { if (Date.now() - touchAt < 700) return; if (document.activeElement !== cur) reset(); }, 200); });
+  document.addEventListener('pointerdown', (e) => { if (cur && !(pop && pop.contains(e.target)) && e.target !== cur) reset(); }, true);
   document.addEventListener('keydown', (e) => {
     if (!cur || !pop || pop.style.display === 'none') return;
-    const n = pop.children.length;
-    if (e.key === 'Escape') hide();
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); hi = (hi + (e.key === 'ArrowDown' ? 1 : -1) + n) % n; [...pop.children].forEach((c, i) => c.classList.toggle('on', i === hi)); if (pop.children[hi]) pop.children[hi].scrollIntoView({ block: 'nearest' }); }
-    else if (e.key === 'Enter' && hi >= 0 && pop.children[hi]) { e.preventDefault(); pick(pop.children[hi].dataset.v); }
+    const n = pop.querySelectorAll('[data-v]').length;
+    if (e.key === 'Escape') close();
+    else if (n && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); hi = (hi + (e.key === 'ArrowDown' ? 1 : -1) + n) % n; [...pop.children].forEach((c, i) => c.classList.toggle('on', i === hi)); if (pop.children[hi]) pop.children[hi].scrollIntoView({ block: 'nearest' }); }
+    else if (e.key === 'Enter' && hi >= 0 && pop.children[hi] && pop.children[hi].dataset.v) { e.preventDefault(); pick(pop.children[hi].dataset.v); }
   }, true);
   window.addEventListener('scroll', place, true); window.addEventListener('resize', place);
   if (window.visualViewport) { window.visualViewport.addEventListener('resize', place); window.visualViewport.addEventListener('scroll', place); }
